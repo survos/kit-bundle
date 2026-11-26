@@ -345,21 +345,23 @@ abstract class AbstractSurvosBundle extends AbstractBundle
             return;
         }
 
+        // Symfony registers every bundle's getPath().'/templates' under its derived namespace
+        // (short class name minus "Bundle"), with the app's templates/bundles/{ShortName}/
+        // override in front and the "@!" bypass namespace. Prepending the same directory here
+        // as well put the bundle's copy ahead of that override, so app overrides never rendered
+        // (rsun's @SurvosAiChat/connect_page.html.twig). Leave that case to Symfony, and only
+        // register paths Symfony does not: an explicit twigNamespace(), or a bundle whose
+        // getPath() is not its root.
+        if (!$isExplicit && realpath($this->getPath().'/templates') === realpath($dir)) {
+            return;
+        }
+
         $paths = [$dir => $ns];
 
-        // Symfony auto-registers app-override support for its OWN derived namespace
-        // (strip "Bundle" from the short class name) via kernel.bundles_metadata —
-        // entirely independent of this method. A bundle that sets an explicit
-        // twigNamespace() (keeping the "Bundle" suffix, say) sidesteps that
-        // derivation and loses override support: templates/bundles/{ShortName}/ is
-        // never consulted, so app skin templates placed there silently never
-        // render. Replicate it here for the explicit-namespace case only — the
-        // default ('') case is already covered by Symfony's own mechanism, so
-        // adding it again there would just be a harmless but pointless duplicate.
-        // The matching "!"-prefixed bypass namespace (for `{% extends '@!Name/...' %}`
-        // from inside the override) needs a compiler pass — see build() below —
-        // because it requires the SAME dir under a SECOND namespace, which the
-        // "twig.paths" config node can't express (one namespace per path).
+        // An explicit namespace gets no override directory from Symfony: replicate it, first.
+        // The matching "!"-prefixed bypass namespace needs a compiler pass (see build()),
+        // because it requires the SAME dir under a SECOND namespace, which the "twig.paths"
+        // config node can't express (one namespace per path).
         if ($isExplicit && $builder->hasParameter('kernel.project_dir')) {
             $overrideDir = $builder->getParameter('kernel.project_dir').'/templates/bundles/'.$shortName;
             if (is_dir($overrideDir)) {
