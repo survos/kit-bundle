@@ -15,16 +15,18 @@ use Symfony\Component\DependencyInjection\ContainerBuilder;
  * $originalResource, then replaces router.resource with the bundle's loader id.
  * Multiple bundles stack cleanly — each captures what the previous set.
  *
- * When the bundle's loader was never registered (routes_enabled: false, or no
- * Controller/ dir), this pass instead strips the `routing.controller` /
- * `controller.service_arguments` tags from the bundle's own controller
- * services. Those tags are what Symfony's generic `routing.controllers`
- * special resource (`resource: routing.controllers` in an app's routes.yaml,
- * consumed by RoutingControllerPass/AttributeServicesLoader) uses to
- * independently rediscover #[Route] attributes project-wide — a second,
- * separate discovery path that otherwise bypasses routes_enabled entirely.
- * Must run BEFORE RoutingControllerPass (framework-bundle, priority 0), see
- * the explicit priority passed in HasConfigurableRoutes::addRouteLoaderCompilerPass().
+ * The bundle's loader is the ONLY route source for its controllers. Autoconfiguration
+ * tags every service with a #[Route] as `routing.controller`, and Symfony's
+ * `routing.controllers` resource (`resource: routing.controllers` in an app's
+ * routes.yaml, read by RoutingControllerPass/AttributeServicesLoader) would load
+ * those controllers a second time, ignoring route_prefix, locale_prefix and
+ * routes_enabled. So this pass always removes `routing.controller` from the bundle's
+ * controllers once its loader is chained, and when the loader was never registered
+ * (routes_enabled: false, or no Controller/ dir) it also removes
+ * `controller.service_arguments`, leaving them unroutable. If the app's router is not
+ * service-resourced the tags stay, so Symfony's discovery still finds them.
+ * Must run BEFORE RoutingControllerPass (priority 0), see the explicit priority passed
+ * in HasConfigurableRoutes::addRouteLoaderCompilerPass().
  */
 final class BundleRouteLoaderCompilerPass implements CompilerPassInterface
 {
@@ -70,9 +72,10 @@ final class BundleRouteLoaderCompilerPass implements CompilerPassInterface
             ->setArgument('$originalResource', $originalResource);
 
         $container->setParameter('router.resource', $this->loaderServiceId);
+        $this->stripRoutingTags($container, keepServiceArguments: true);
     }
 
-    private function stripRoutingTags(ContainerBuilder $container): void
+    private function stripRoutingTags(ContainerBuilder $container, bool $keepServiceArguments = false): void
     {
         foreach ($container->getDefinitions() as $id => $definition) {
             $class = $definition->getClass() ?? $id;
@@ -81,7 +84,9 @@ final class BundleRouteLoaderCompilerPass implements CompilerPassInterface
             }
 
             $definition->clearTag('routing.controller');
-            $definition->clearTag('controller.service_arguments');
+            if (!$keepServiceArguments) {
+                $definition->clearTag('controller.service_arguments');
+            }
         }
     }
 }

@@ -61,8 +61,8 @@ final class SurvosMyBundle extends AbstractSurvosBundle
 |---|---|
 | `src/Command/` exists | Command classes are loaded as services; `#[AsCommand]` is auto-configured |
 | `src/Controller/` exists | Controller classes are loaded as services |
-| `src/Controller/` exists + `HasConfigurableRoutes` | Controller routes are loaded via attribute scanning |
-| `templates/` exists | Registered as a Twig namespace — `SurvosMyBundle` → `@SurvosMy` |
+| `src/Controller/` exists + `HasConfigurableRoutes` | Controller routes are loaded via attribute scanning (see Routes) |
+| `templates/` exists | Symfony registers it as `@SurvosMy` for `SurvosMyBundle`, with app overrides (see Templates) |
 | `assets/` exists + `ASSET_PACKAGE` const defined | Path registered with Symfony AssetMapper |
 | `src/Entity/` exists + `HasDoctrineEntities` | ORM mapping is registered; see Doctrine section below |
 
@@ -129,28 +129,48 @@ protected function entityNamespace(): string
 Override `doctrineAlias()` only when the default alias, the bundle class name without `Bundle`,
 is not what you want.
 
-### Route Configuration
+### Routes
 
-Every bundle that uses `HasConfigurableRoutes` should expose the same two app options:
+A bundle with `#[Route]` controllers uses `HasConfigurableRoutes` and names its default prefix
+in `configure()`. That is the whole contract; `loadExtension()` and `build()` do the wiring.
 
 ```php
-public function configure(DefinitionConfigurator $definition): void
+final class SurvosMyBundle extends AbstractSurvosBundle implements ConfigurableRoutesInterface
 {
-    $children = $definition->rootNode()->children();
-    $this->addRouteOptions($children, '/claims');
+    use HasConfigurableRoutes;
 
-    // bundle-specific options...
-    $children->end();
+    public function configure(DefinitionConfigurator $definition): void
+    {
+        $this->addRouteOptions($definition->rootNode()->children(), '/my');  // '' for no prefix
+    }
 }
 ```
 
-That gives apps parity with traditional `config/routes/*.yaml` imports:
+Apps get `routes_enabled`, `route_prefix` and `locale_prefix`, and need no `config/routes/` file.
 
-- `routes_enabled: false` means "do not auto-import this bundle's controller attributes"
-- `route_prefix: /custom-prefix` means "mount the bundle's routes under this URL prefix"
+How it works, and why not leave it to Symfony:
 
-The bundle must then call `captureRouteConfig()` and `registerRouteLoader()` from
-`loadExtension()`, and `addRouteLoaderCompilerPass()` from `build()`.
+- kit chains a loader for `src/Controller/` into `router.resource`, applying the prefix.
+- Symfony 8 also discovers controllers on its own: autoconfiguration tags every `#[Route]`
+  service `routing.controller`, and apps whose `config/routes.yaml` imports
+  `resource: routing.controllers` load them, without any prefix. About half our apps import
+  that resource and half import `../src/Controller/` instead, so it cannot be relied on.
+- kit therefore removes `routing.controller` from the bundle's controllers: kit's loader is
+  their only route source, in every app, and the options always apply.
+
+Do not ship a `config/routes.yaml` for apps to import, and do not rely on `routing.controllers`:
+a bundle with routes but without the trait has no routes in apps that do not import it.
+
+### Templates
+
+`templates/` needs nothing. Symfony registers it under the namespace derived from the class
+(`SurvosMyBundle` → `@SurvosMy`), puts the app's `templates/bundles/SurvosMyBundle/` in front of
+it, and adds `@!SurvosMy` to reach the original from an override. kit adds Twig paths only when
+Symfony would not: an explicit `twigNamespace()`, or a bundle whose `getPath()` is not its root.
+
+Write pages so apps can override them: render a small page template that extends
+`base.html.twig` and fills `body`, and keep the content in a fragment the page includes, so an
+app with another layout overrides only the page.
 
 ### UX / AssetMapper Bundles
 
@@ -254,7 +274,8 @@ curl -s "$APP_URL/assets/@symfony/stimulus-bundle/controllers.js" | grep your-co
 
 ### Overriding Conventions
 
-Override `twigNamespace()` to customise or disable Twig path registration:
+Override `twigNamespace()` to customise or disable Twig path registration (an explicit name
+loses Symfony's own override support; kit replicates `templates/bundles/{ShortName}/`):
 
 ```php
 protected function twigNamespace(): ?string
